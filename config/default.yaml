@@ -1,0 +1,103 @@
+# Default configuration for Blossom Research Agent
+
+# Core Settings
+core:
+  kb:
+    root_dir: "kb/topics"
+    file_extension: ".md"
+    frontmatter_required: true
+    git_enabled: true
+  
+  vector_store:
+    engine: "chroma"
+    embedding_model: "text-embedding-3-small"
+    root_dir: "data/vector_store"
+    similarity_threshold: 0.8
+
+# Pipeline Settings
+pipeline:
+  define:
+    model: "gpt-4o-mini"
+    temperature: 0.3
+    max_tokens: 500
+    
+  discover:
+    model: "gpt-4o-mini"
+    temperature: 0.3
+    max_tokens: 1000
+    min_sources: 3
+    
+  distill:
+    model: "gpt-4o"
+    temperature: 0.2
+    max_tokens: 2000
+    
+  validate:
+    model: "gpt-4o"
+    temperature: 0.1
+    max_tokens: 1000
+    
+  synthesize:
+    model: "gpt-4o"
+    temperature: 0.4
+    max_tokens: 3000
+
+# External API Settings
+apis:
+  academic:
+    jstor:
+      enabled: false
+      api_key: ""
+    google_scholar:
+      enabled: false
+      api_key: ""
+    web_of_science:
+      enabled: false
+      username: ""
+      password: ""
+      
+  libraries:
+    internet_archive:
+      enabled: false
+      api_key: ""
+    google_books:
+      enabled: false
+      api_key: ""
+      
+  reference:
+    wikipedia:
+      enabled: true
+      api_endpoint: "https://en.wikipedia.org/w/api.php"
+    britannica:
+      enabled: false
+      api_key: ""
+
+# Monitoring Settings
+monitoring:
+  logging:
+    level: "INFO"
+    file: "logs/blossom.log"
+    format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+    
+  metrics:
+    enabled: true
+    collection_interval: 60  # seconds
+    
+  alerts:
+    enabled: true
+    error_threshold: 5  # errors per minute
+
+# Security Settings
+security:
+  api_key_encryption:
+    enabled: true
+    method: "fernet"
+    key_file: ".env"
+    
+  rate_limiting:
+    enabled: true
+    max_requests: 100  # per minute
+    
+  access_control:
+    enabled: false
+    auth_method: "none"  # options: none, basic, oauth
