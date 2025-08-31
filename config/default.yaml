@@ -7,43 +7,81 @@ core:
     file_extension: ".md"
     frontmatter_required: true
     git_enabled: true
-  
+
   vector_store:
     engine: "chroma"
     embedding_model: "text-embedding-3-small"
     root_dir: "data/vector_store"
     similarity_threshold: 0.8
 
+# LLM Provider Settings
+llm:
+  provider: "openrouter" # Options: openrouter, openai, anthropic, etc.
+  api_key_env: "OPENROUTER_API_KEY" # Environment variable name for API key
+  default_model: "deepseek/deepseek-chat-v3.1:free" # Default model to use
+  models:
+    define:
+      name: "deepseek/deepseek-chat-v3.1:free" # Model for define stage
+      temperature: 0.1 # Lower temperature for faster, more focused responses
+      max_tokens: 300 # Reduced token limit
+      reasoning_enabled: false # Disable reasoning for speed
+    discover:
+      name: "deepseek/deepseek-chat-v3.1:free" # Model for discover stage
+      temperature: 0.1 # Lower temperature for faster responses
+      max_tokens: 500 # Reduced token limit
+      reasoning_enabled: false # Disable reasoning for speed
+    distill:
+      name: "deepseek/deepseek-chat-v3.1:free"
+      temperature: 0.2
+      max_tokens: 2000
+      reasoning_enabled: true
+    validate:
+      name: "deepseek/deepseek-chat-v3.1:free"
+      temperature: 0.1
+      max_tokens: 1000
+      reasoning_enabled: true
+    synthesize:
+      name: "deepseek/deepseek-chat-v3.1:free"
+      temperature: 0.4
+      max_tokens: 3000
+      reasoning_enabled: true
+
+  # Provider-specific settings
+  openrouter:
+    api_base: "https://openrouter.ai/api/v1"
+    http_referer: "https://github.com/tropicaldog17/blossom"
+
 # Pipeline Settings
 pipeline:
   define:
-    model: "gpt-4o-mini"
-    temperature: 0.3
-    max_tokens: 500
-    
+    min_sub_questions: 1 # Minimum for quick research
+    max_sub_questions: 2 # Reduced for faster processing
+
   discover:
-    model: "gpt-4o-mini"
-    temperature: 0.3
-    max_tokens: 1000
-    min_sources: 3
-    
+    min_sources_per_question: 1 # Minimum for coverage
+    required_source_types: ["blog", "article"] # Focus on quick-to-fetch sources
+    min_relevance_score: 0.4 # Further relaxed for faster filtering
+
   distill:
-    model: "gpt-4o"
-    temperature: 0.2
-    max_tokens: 2000
-    
+    min_claims_per_source: 2
+
   validate:
-    model: "gpt-4o"
-    temperature: 0.1
-    max_tokens: 1000
-    
+    similarity_threshold: 0.8
+
   synthesize:
-    model: "gpt-4o"
-    temperature: 0.4
-    max_tokens: 3000
+    format: "markdown"
+    include_citations: true
 
 # External API Settings
 apis:
+  search:
+    google:
+      enabled: false # Disabled by default since it requires paid API
+      api_key_env: "GOOGLE_SEARCH_API_KEY"
+      cx_env: "GOOGLE_SEARCH_CX" # Custom Search Engine ID
+    duckduckgo:
+      enabled: true # Free, no API key needed
+
   academic:
     jstor:
       enabled: false
@@ -55,7 +93,7 @@ apis:
       enabled: false
       username: ""
       password: ""
-      
+
   libraries:
     internet_archive:
       enabled: false
@@ -63,7 +101,7 @@ apis:
     google_books:
       enabled: false
       api_key: ""
-      
+
   reference:
     wikipedia:
       enabled: true
@@ -78,14 +116,14 @@ monitoring:
     level: "INFO"
     file: "logs/blossom.log"
     format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-    
+
   metrics:
     enabled: true
-    collection_interval: 60  # seconds
-    
+    collection_interval: 60 # seconds
+
   alerts:
     enabled: true
-    error_threshold: 5  # errors per minute
+    error_threshold: 5 # errors per minute
 
 # Security Settings
 security:
@@ -93,11 +131,11 @@ security:
     enabled: true
     method: "fernet"
     key_file: ".env"
-    
+
   rate_limiting:
     enabled: true
-    max_requests: 100  # per minute
-    
+    max_requests: 100 # per minute
+
   access_control:
     enabled: false
-    auth_method: "none"  # options: none, basic, oauth
+    auth_method: "none" # options: none, basic, oauth

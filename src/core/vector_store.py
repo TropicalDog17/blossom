@@ -1,142 +1,146 @@
-"""Vector store management for semantic search."""
-
+"""Vector Store implementation using Chroma."""
 from pathlib import Path
-from typing import List, Optional, Tuple
-
+from typing import List, Dict, Any, Optional
 import chromadb
 from chromadb.config import Settings
-from chromadb.utils import embedding_functions
-
-from .models import KnowledgeDocument
-
 
 class VectorStore:
-    """Manages document embeddings and semantic search."""
-    
-    def __init__(
-        self,
-        persist_dir: Path,
-        collection_name: str = "research_documents",
-        embedding_model: str = "text-embedding-3-small",
-        similarity_threshold: float = 0.8
-    ):
+    """Vector store for managing embeddings using ChromaDB."""
+
+    def __init__(self, root_dir: Path):
         """Initialize the vector store.
         
         Args:
-            persist_dir: Directory for persistent storage
-            collection_name: Name of the document collection
-            embedding_model: Name of the embedding model to use
-            similarity_threshold: Minimum similarity score for matches
+            root_dir: Directory to store vector database files
         """
-        self.persist_dir = persist_dir
-        self.similarity_threshold = similarity_threshold
+        self.root_dir = root_dir
+        self.root_dir.mkdir(parents=True, exist_ok=True)
         
-        # Initialize Chroma client
-        self.client = chromadb.Client(
-            Settings(
-                persist_directory=str(persist_dir),
+        # Initialize ChromaDB client
+        self.client = chromadb.PersistentClient(
+            path=str(root_dir),
+            settings=Settings(
                 anonymized_telemetry=False
             )
         )
         
-        # Set up embedding function
-        self.embedding_fn = embedding_functions.OpenAIEmbeddingFunction(
-            api_key="",  # Load from env
-            model_name=embedding_model
-        )
-        
-        # Get or create collection
+        # Create or get the default collection
         self.collection = self.client.get_or_create_collection(
-            name=collection_name,
-            embedding_function=self.embedding_fn
+            name="blossom_embeddings",
+            metadata={"hnsw:space": "cosine"}  # Use cosine similarity
         )
-    
-    def add_document(self, document: KnowledgeDocument) -> None:
-        """Add a document to the vector store.
+
+    def add_embedding(
+        self,
+        text: str,
+        embedding: List[float],
+        metadata: Dict[str, Any]
+    ) -> None:
+        """Add a new embedding to the vector store.
         
         Args:
-            document: Knowledge document to add
+            text: The text content associated with the embedding
+            embedding: The embedding vector
+            metadata: Additional metadata for the embedding
         """
-        # Create document embedding
         self.collection.add(
-            documents=[document.content],
-            metadatas=[document.dict(exclude={"content"})],
-            ids=[document.title]
+            documents=[text],
+            embeddings=[embedding],
+            metadatas=[metadata],
+            ids=[metadata["source"]]  # Use source as unique ID
         )
-    
+
     def search(
         self,
-        query: str,
-        n_results: int = 5
-    ) -> List[Tuple[KnowledgeDocument, float]]:
-        """Search for documents similar to query.
+        query_embedding: List[float],
+        limit: int = 5,
+        min_similarity: float = 0.7
+    ) -> List[Dict[str, Any]]:
+        """Search for similar embeddings.
         
         Args:
-            query: Search query
-            n_results: Maximum number of results to return
+            query_embedding: The query embedding vector
+            limit: Maximum number of results to return
+            min_similarity: Minimum similarity threshold
             
         Returns:
-            List of (document, similarity_score) tuples
+            List of matching documents with their metadata
         """
-        # Query collection
         results = self.collection.query(
-            query_texts=[query],
-            n_results=n_results
+            query_embeddings=[query_embedding],
+            n_results=limit,
+            include=["documents", "metadatas", "distances"]
         )
         
-        # Process results
-        documents = []
-        for i, (doc, metadata, distance) in enumerate(zip(
+        # Format results
+        formatted_results = []
+        for idx, (doc, meta, distance) in enumerate(zip(
             results["documents"][0],
             results["metadatas"][0],
             results["distances"][0]
         )):
-            # Convert distance to similarity score (0-1)
+            # Convert distance to similarity (cosine similarity is between -1 and 1)
             similarity = 1 - (distance / 2)
-            
-            # Filter by threshold
-            if similarity >= self.similarity_threshold:
-                # Reconstruct document
-                doc = KnowledgeDocument(
-                    content=doc,
-                    **metadata
-                )
-                documents.append((doc, similarity))
+            if similarity >= min_similarity:
+                formatted_results.append({
+                    "text": doc,
+                    "metadata": meta,
+                    "similarity": similarity
+                })
         
-        return documents
-    
-    def delete_document(self, title: str) -> None:
-        """Delete a document from the vector store.
+        return formatted_results
+
+    def delete_embedding(self, source: str) -> None:
+        """Delete an embedding by its source identifier.
         
         Args:
-            title: Title of document to delete
+            source: Source identifier of the embedding to delete
         """
-        self.collection.delete(ids=[title])
-    
-    def update_document(self, document: KnowledgeDocument) -> None:
-        """Update a document in the vector store.
-        
-        Args:
-            document: Updated knowledge document
-        """
-        # Delete old version
-        self.delete_document(document.title)
-        
-        # Add new version
-        self.add_document(document)
-    
-    def get_similar_documents(
+        self.collection.delete(ids=[source])
+
+    def update_embedding(
         self,
-        document: KnowledgeDocument,
-        n_results: int = 5
-    ) -> List[Tuple[KnowledgeDocument, float]]:
-        """Find documents similar to a given document.
+        source: str,
+        text: str,
+        embedding: List[float],
+        metadata: Dict[str, Any]
+    ) -> None:
+        """Update an existing embedding.
         
         Args:
-            document: Reference document
-            n_results: Maximum number of results
+            source: Source identifier of the embedding to update
+            text: New text content
+            embedding: New embedding vector
+            metadata: New metadata
+        """
+        # ChromaDB upsert will create or update
+        self.collection.upsert(
+            ids=[source],
+            documents=[text],
+            embeddings=[embedding],
+            metadatas=[metadata]
+        )
+
+    def get_embedding(self, source: str) -> Optional[Dict[str, Any]]:
+        """Get an embedding by its source identifier.
+        
+        Args:
+            source: Source identifier of the embedding
             
         Returns:
-            List of (document, similarity_score) tuples
+            Embedding data if found, None otherwise
         """
-        return self.search(document.content, n_results)
+        try:
+            result = self.collection.get(
+                ids=[source],
+                include=["documents", "metadatas", "embeddings"]
+            )
+            if result["ids"]:
+                return {
+                    "text": result["documents"][0],
+                    "embedding": result["embeddings"][0],
+                    "metadata": result["metadatas"][0]
+                }
+        except Exception:
+            return None
+        return None

@@ -24,38 +24,45 @@ wheels/
 venv/
 ENV/
 env/
+.env
 
 # IDE
 .idea/
 .vscode/
 *.swp
 *.swo
+.cursor/
+.cursorignore
 
-# Testing
-.coverage
+# Test / Coverage
 htmlcov/
-.pytest_cache/
 .tox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
 coverage.xml
 *.cover
 .hypothesis/
+.pytest_cache/
 
-# Project-specific
+# Project specific
 data/vector_store/
-logs/
-.env
+kb/topics/
+
+# Logs
 *.log
+logs/
 
-# Documentation
-docs/_build/
-docs/api/
+# Environment variables
+.env
+env.example
 
-# Temporary files
-*.tmp
-*.bak
-*.swp
-*~
-
-# OS-specific
+# OS specific
 .DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
 Thumbs.db

@@ -1,174 +1,246 @@
-"""Query definition stage of the research pipeline."""
+"""Define stage of the research pipeline."""
+from typing import Dict, Any, List, Optional
+import json
+from src.utils.exceptions import APIError
+from src.core.llm import create_llm_client
 
-from typing import Dict, List, Optional
-from llama_index.llms import OpenAI
-from llama_index.prompts import PromptTemplate
+class DefineStage:
+    """Define stage for structuring research queries."""
 
-from ..core.models import ResearchQuery, ResearchDomain, TopicType
+    QUERY_TEMPLATE = """Analyze the following research query and break it down into a structured format.
+Focus on creating 1-2 specific, answerable sub-questions and clear success criteria.
+Keep the sub-questions very focused and specific.
 
-# Prompt templates
-DOMAIN_ANALYSIS_PROMPT = PromptTemplate(
-    """Given the research query, determine the most appropriate domain and topic type.
-    Consider the following domains:
-    - Technical: Protocols, architectures, implementations, and technical specifications
-    - Cryptocurrency: Blockchain systems, DeFi protocols, tokenomics, and crypto mechanisms
-    - Economic: Market analysis, financial systems, economic models, and trends
+Query: {query}
 
-    And these topic types:
-    - Protocol: Technical protocols and standards
-    - Architecture: System design and architecture
-    - Mechanism: Specific mechanisms or algorithms
-    - Market: Market analysis and trends
-    - Tokenomics: Token economics and incentives
-    - Implementation: Technical implementations
+You must respond with a valid JSON object in the following format:
+{{
+    "research_question": "Main research question",
+    "sub_questions": [
+        "Specific sub-question 1",
+        "Specific sub-question 2"
+    ],
+    "deliverable_type": "Type of deliverable (e.g., comprehensive_report, summary, analysis)",
+    "success_criteria": "Clear criteria for successful research"
+}}
 
-    Query: {query}
+Remember:
+1. Use proper JSON formatting with double quotes
+2. Ensure all fields are present
+3. Make sub-questions specific and answerable (1-2 questions only)
+4. Include clear success criteria
+5. Keep sub-questions focused and avoid splitting into too many aspects"""
 
-    Respond in JSON format:
-    {
-        "domain": "domain_name",
-        "topic_type": "type_name",
-        "reasoning": "explanation"
-    }
-    """
-)
+    REFINE_TEMPLATE = """Refine the following research query structure based on the provided feedback.
+Maintain the comprehensive nature while incorporating the feedback.
 
-SUB_QUESTION_PROMPT = PromptTemplate(
-    """Break down this research query into specific sub-questions that will help structure the research.
-    Each sub-question should:
-    - Focus on a specific aspect of the main query
-    - Be answerable through research
-    - Help build toward a complete understanding
+Current Query Structure:
+{query_structure}
 
-    Main query: {query}
-    Domain: {domain}
-    Topic type: {topic_type}
+Feedback:
+{feedback}
 
-    Respond in JSON format:
-    {
-        "sub_questions": [
-            {
-                "question": "specific question",
-                "purpose": "how this helps answer the main query"
-            }
-        ],
-        "success_criteria": "what constitutes a complete answer"
-    }
-    """
-)
+You must respond with a valid JSON object using the same format as the current structure.
+Remember to use proper JSON formatting with double quotes."""
 
-
-class QueryDefiner:
-    """Handles the definition and structuring of research queries."""
-
-    def __init__(
-        self,
-        model_name: str = "gpt-4",
-        temperature: float = 0.2
-    ):
-        """Initialize the query definer.
+    def __init__(self, config: Optional[Dict[str, Any]] = None):
+        """Initialize the Define stage.
         
         Args:
-            model_name: Name of the LLM to use
-            temperature: Temperature for LLM sampling
+            config: Optional configuration overrides
         """
-        self.llm = OpenAI(
-            model=model_name,
-            temperature=temperature
-        )
+        self.config = config or {}
+        self.llm_config = self.config.get("llm", {})
+        self.stage_config = self.config.get("pipeline", {}).get("define", {})
+        
+        # Create LLM client
+        self.llm = create_llm_client(self.llm_config)
+        
+        # Get model configuration
+        model_config = self.llm_config.get("models", {}).get("define", {})
+        self.model_name = model_config.get("name", self.llm_config.get("default_model"))
+        self.temperature = model_config.get("temperature", 0.3)
+        self.max_tokens = model_config.get("max_tokens", 500)
 
-    def analyze_domain(self, query: str) -> Dict[str, str]:
-        """Analyze the query to determine domain and topic type.
+    def _parse_json_response(self, response: Dict[str, Any]) -> Dict[str, Any]:
+        """Parse JSON response from LLM.
+        
+        Args:
+            response: Raw LLM response
+            
+        Returns:
+            Parsed JSON object
+        """
+        try:
+            content = response["choices"][0]["message"]["content"]
+            # Clean up potential formatting issues
+            content = content.strip()
+            if content.startswith("```json"):
+                content = content[7:]
+            if content.endswith("```"):
+                content = content[:-3]
+            return json.loads(content)
+        except (KeyError, json.JSONDecodeError) as e:
+            raise APIError(f"Failed to parse API response: {e}\nResponse: {response}")
+
+    def process(self, query: str) -> Dict[str, Any]:
+        """Process a raw query into structured format.
         
         Args:
             query: Raw research query
             
         Returns:
-            Dict with domain, topic_type, and reasoning
+            Structured query with sub-questions and criteria
         """
+        # Generate structured query using LLM
+        prompt = self.QUERY_TEMPLATE.format(query=query)
+        
+        messages = [
+            {
+                "role": "system",
+                "content": "You are a research planning assistant. Always respond with valid JSON."
+            },
+            {"role": "user", "content": prompt}
+        ]
+        
         response = self.llm.complete(
-            DOMAIN_ANALYSIS_PROMPT.format(query=query)
+            messages,
+            model=self.model_name,
+            temperature=self.temperature,
+            max_tokens=self.max_tokens,
+            reasoning_enabled=True
         )
-        return response.json()
+        
+        structured_query = self._parse_json_response(response)
+        
+        # Validate structure
+        if not self.validate_structure(structured_query):
+            raise ValueError("Generated query structure is invalid")
+            
+        return structured_query
 
-    def generate_sub_questions(
-        self,
-        query: str,
-        domain: str,
-        topic_type: str
-    ) -> Dict[str, List[Dict[str, str]]]:
-        """Generate sub-questions for the research query.
+    def validate_structure(self, query: Dict[str, Any]) -> bool:
+        """Validate query structure.
         
         Args:
-            query: Main research query
-            domain: Research domain
-            topic_type: Type of research topic
+            query: Query structure to validate
             
         Returns:
-            Dict with sub_questions and success_criteria
+            True if valid, raises exception if invalid
         """
-        response = self.llm.complete(
-            SUB_QUESTION_PROMPT.format(
-                query=query,
-                domain=domain,
-                topic_type=topic_type
+        required_fields = [
+            "research_question",
+            "sub_questions",
+            "deliverable_type",
+            "success_criteria"
+        ]
+        
+        # Check required fields
+        for field in required_fields:
+            if field not in query:
+                raise ValueError(f"Missing required field: {field}")
+        
+        # Check types
+        if not isinstance(query["research_question"], str):
+            raise TypeError("research_question must be a string")
+            
+        if not isinstance(query["sub_questions"], list):
+            raise TypeError("sub_questions must be a list")
+            
+        if not all(isinstance(q, str) for q in query["sub_questions"]):
+            raise TypeError("all sub_questions must be strings")
+            
+        if not isinstance(query["deliverable_type"], str):
+            raise TypeError("deliverable_type must be a string")
+            
+        if not isinstance(query["success_criteria"], str):
+            raise TypeError("success_criteria must be a string")
+            
+        # Check sub-questions constraints
+        min_questions = self.stage_config.get("min_sub_questions", 3)
+        max_questions = self.stage_config.get("max_sub_questions", 7)
+        
+        if len(query["sub_questions"]) < min_questions:
+            raise ValueError(
+                f"At least {min_questions} sub-questions required"
             )
-        )
-        return response.json()
-
-    def define_query(
-        self,
-        raw_query: str,
-        context: Optional[str] = None
-    ) -> ResearchQuery:
-        """Define and structure a research query.
-        
-        Args:
-            raw_query: Raw query string
-            context: Optional context for the query
-            
-        Returns:
-            Structured research query
-        """
-        # Analyze domain and topic type
-        analysis = self.analyze_domain(raw_query)
-        
-        # Generate sub-questions
-        sub_q_data = self.generate_sub_questions(
-            raw_query,
-            analysis["domain"],
-            analysis["topic_type"]
-        )
-        
-        # Create structured query
-        return ResearchQuery(
-            question=raw_query,
-            sub_questions=[sq["question"] for sq in sub_q_data["sub_questions"]],
-            domain=ResearchDomain(analysis["domain"]),
-            topic_type=TopicType(analysis["topic_type"]),
-            context=context,
-            success_criteria=sub_q_data["success_criteria"]
-        )
-
-    def validate_query(self, query: ResearchQuery) -> bool:
-        """Validate a structured query.
-        
-        Args:
-            query: Research query to validate
-            
-        Returns:
-            True if query is valid, False otherwise
-        """
-        # Check for minimum sub-questions
-        if len(query.sub_questions) < 2:
-            return False
-            
-        # Ensure sub-questions are distinct
-        if len(set(query.sub_questions)) != len(query.sub_questions):
-            return False
-            
-        # Validate success criteria
-        if not query.success_criteria:
-            return False
+        if len(query["sub_questions"]) > max_questions:
+            raise ValueError(
+                f"Maximum {max_questions} sub-questions allowed"
+            )
             
         return True
+
+    def refine(
+        self,
+        query: Dict[str, Any],
+        feedback: str
+    ) -> Dict[str, Any]:
+        """Refine an existing query structure based on feedback.
+        
+        Args:
+            query: Existing query structure
+            feedback: Feedback for refinement
+            
+        Returns:
+            Refined query structure
+        """
+        # Validate input query
+        self.validate_structure(query)
+        
+        # Generate refined query
+        prompt = self.REFINE_TEMPLATE.format(
+            query_structure=json.dumps(query, indent=2),
+            feedback=feedback
+        )
+        
+        messages = [
+            {
+                "role": "system",
+                "content": "You are a research planning assistant. Always respond with valid JSON."
+            },
+            {"role": "user", "content": prompt}
+        ]
+        
+        response = self.llm.complete(
+            messages,
+            model=self.model_name,
+            temperature=self.temperature,
+            max_tokens=self.max_tokens,
+            reasoning_enabled=True
+        )
+        
+        refined_query = self._parse_json_response(response)
+        
+        # Validate refined structure
+        if not self.validate_structure(refined_query):
+            raise ValueError("Refined query structure is invalid")
+            
+        return refined_query
+
+    def expand_query(self, query: str) -> Dict[str, Any]:
+        """Expand a simple query into a comprehensive structure.
+        
+        Args:
+            query: Simple query to expand
+            
+        Returns:
+            Expanded query structure
+        """
+        # Use higher temperature for more creative expansion
+        original_temp = self.temperature
+        self.temperature = 0.7
+        
+        try:
+            expanded = self.process(query)
+            
+            # Ensure comprehensive coverage
+            if len(expanded["sub_questions"]) < self.stage_config.get("min_sub_questions", 3):
+                expanded = self.refine(
+                    expanded,
+                    "Add more detailed sub-questions covering different aspects"
+                )
+                
+            return expanded
+        finally:
+            self.temperature = original_temp
