@@ -13,3 +13,6 @@ typer>=0.9.0
 rich>=13.0.0
 ddgs==9.5.4
 openai>=1.0.0  # For LLM integration
+sentence-transformers>=2.2.0  # For embeddings generation
+PyPDF2
+python-docx

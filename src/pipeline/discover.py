@@ -8,6 +8,7 @@ from bs4 import BeautifulSoup
 from ddgs import DDGS
 from src.utils.exceptions import APIError
 from src.core.llm import create_llm_client
+from src.utils.scraper import scrape_url
 
 class SearchClient:
     """Client for performing web searches using various providers."""
@@ -128,28 +129,81 @@ class SearchClient:
             Combined and deduplicated search results
         """
         all_results = []
-        
-        # Always try DuckDuckGo first as it's free
-        if self.ddg_enabled:
-            ddg_results = self.ddg_search(query, num_results * 2)  # Get extra results since it's our primary source
-            all_results.extend(ddg_results)
-        
-        # Only use Google if enabled and we need more results
-        if self.google_enabled and len(all_results) < num_results and self.google_api_key and self.google_cx:
-            remaining_results = num_results - len(all_results)
-            google_results = self.google_search(query, remaining_results)
-            all_results.extend(google_results)
-        
-        # Deduplicate by URL
+
+        # Get trusted domains and relevant keywords from config
+        discover_config = self.config.get("discover", {})
+        trusted_domains = discover_config.get("trusted_domains", [])
+        relevant_keywords = discover_config.get("relevant_keywords", [])
+
+        # Generate site-specific queries if trusted_domains are provided
+        site_specific_queries = [
+            f"{query} site:{domain}" for domain in trusted_domains
+        ] if trusted_domains else []
+
+        # Generate keyword-specific queries if relevant_keywords are provided
+        keyword_queries = [
+            f"{query} {keyword}" for keyword in relevant_keywords
+        ] if relevant_keywords else []
+
+        # Try site-specific searches first
+        for site_query in site_specific_queries:
+            if self.ddg_enabled:
+                results = self.ddg_search(site_query, num_results)
+                all_results.extend(results)
+
+        # Try keyword-specific searches
+        for keyword_query in keyword_queries:
+            if self.ddg_enabled:
+                results = self.ddg_search(keyword_query, num_results)
+                all_results.extend(results)
+
+        # Then try general search if we need more results
+        if len(all_results) < num_results:
+            if self.ddg_enabled:
+                ddg_results = self.ddg_search(query, num_results * 2)
+                all_results.extend(ddg_results)
+
+            if self.google_enabled and len(all_results) < num_results and self.google_api_key and self.google_cx:
+                remaining_results = num_results - len(all_results)
+                google_results = self.google_search(query, remaining_results)
+                all_results.extend(google_results)
+
+        # Filter out irrelevant results
+        filtered_results = []
+        for result in all_results:
+            url = result["url"].lower()
+            # Check if URL is from a trusted domain
+            if any(domain in url for domain in trusted_domains):
+                filtered_results.append(result)
+                continue
+            # Check if title/snippet contains relevant keywords
+            text = (result.get("title", "") + " " + result.get("snippet", "")).lower()
+            if any(keyword in text for keyword in relevant_keywords):
+                filtered_results.append(result)
+
+        # Score results by relevance (same as before)
+        scored_results = []
+        for result in filtered_results:
+            score = 0
+            text = (result.get("title", "") + " " + result.get("snippet", "")).lower()
+            url = result["url"].lower()
+            # Score by domain
+            if any(domain in url for domain in trusted_domains):
+                score += 3  # Trusted sources
+            # Score by content relevance
+            if any(keyword in text for keyword in relevant_keywords):
+                score += 2
+            # Create a comparable tuple with a unique identifier
+            scored_results.append((score, id(result), result))
+        # Sort by score and unique ID, then deduplicate
+        scored_results.sort(key=lambda x: (-x[0], x[1]))
         seen_urls = set()
         unique_results = []
-        
-        for result in all_results:
+        for _, _, result in scored_results:
             url = result["url"]
             if url not in seen_urls:
                 seen_urls.add(url)
                 unique_results.append(result)
-                
         return unique_results[:num_results]  # Ensure we don't return more than requested
 
 class DiscoverStage:
@@ -193,8 +247,15 @@ Rules:
         # Create LLM client for relevance scoring
         self.llm = create_llm_client(self.llm_config)
         
-        # Create search client
-        self.search_client = SearchClient(self.config.get("search", {}))
+        # Create search client using API and stage config
+        apis_config = self.config.get("apis", {})
+        search_apis = apis_config.get("search", {})
+        # Provide discover stage config down to search for domain/keyword config
+        search_config = {
+            **search_apis,
+            "discover": self.stage_config
+        }
+        self.search_client = SearchClient(search_config)
         
         # Get model configuration
         model_config = self.llm_config.get("models", {}).get("discover", {})
@@ -308,15 +369,52 @@ Rules:
                     )
                     print(f"Relevance score: {relevance:.2f}")
                     
+                    # Initialize source with basic info
                     source = {
                         "url": result["url"],
                         "title": result.get("title", "Untitled"),
-                        "type": source_type,
+                        "type": "article",  # Default type
                         "relevance": relevance,
                         "sub_questions": [idx],  # Initially associate with current sub-question
-                        "metadata": metadata,
+                        "metadata": {},
+                        "content": result.get("snippet", ""),  # Use snippet as fallback
                         "search_provider": result.get("source", "unknown")
                     }
+                    
+                    # Try to get more content from the source
+                    scraped = scrape_url(result["url"])
+                    source_warnings = []
+                    if not scraped:
+                        # If scraping fails, try alternative sources
+                        if "bittensor" in result["url"].lower():
+                            # Try official docs
+                            docs_url = "https://docs.bittensor.com"
+                            scraped = scrape_url(docs_url)
+                        elif "coinmarketcap" in result["url"].lower():
+                            # Try CoinGecko as alternative
+                            coingecko_url = "https://www.coingecko.com/en/coins/bittensor"
+                            scraped = scrape_url(coingecko_url)
+                        source_warnings.append(f"Failed to scrape {result['url']}")
+                    # Initialize content from search result
+                    source["content"] = result.get("snippet", "") or result.get("body", "")
+                    # Update with scraped content if available
+                    if scraped and isinstance(scraped, dict):
+                        source["metadata"] = scraped.get("metadata", {})
+                        content = scraped.get("content", "")
+                        if content:
+                            source["content"] = str(content)
+                        else:
+                            warning = scraped.get("metadata", {}).get("warning")
+                            if warning:
+                                source_warnings.append(warning)
+                        source["type"] = self._determine_source_type(result["url"], scraped.get("metadata", {}))
+                    # Ensure content is a string
+                    source["content"] = str(source["content"]) if source["content"] else ""
+                    # Add warnings if content is still empty
+                    if not source["content"]:
+                        source_warnings.append(f"No content extracted from {result['url']}")
+                    if source_warnings:
+                        source["warnings"] = source_warnings
                     
                     if self.validate_source(source):
                         all_sources.append(source)

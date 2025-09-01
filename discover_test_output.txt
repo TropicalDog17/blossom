@@ -1,0 +1,35 @@
+============================= test session starts ==============================
+platform linux -- Python 3.10.12, pytest-8.4.1, pluggy-1.6.0 -- /home/tropicaldog17/external/personal/blossom/venv/bin/python3
+cachedir: .pytest_cache
+rootdir: /home/tropicaldog17/external/personal/blossom
+configfile: pytest.ini
+plugins: cov-6.2.1, anyio-4.10.0
+collecting ... collected 9 items
+
+tests/pipeline/test_discover.py::TestDiscoverStage::test_discover_stage_initialization PASSED [ 11%]
+tests/pipeline/test_discover.py::TestDiscoverStage::test_process_query PASSED [ 22%]
+tests/pipeline/test_discover.py::TestDiscoverStage::test_source_validation PASSED [ 33%]
+tests/pipeline/test_discover.py::TestDiscoverStage::test_source_deduplication PASSED [ 44%]
+tests/pipeline/test_discover.py::TestDiscoverStage::test_source_ranking PASSED [ 55%]
+tests/pipeline/test_discover.py::TestDiscoverStage::test_source_coverage PASSED [ 66%]
+tests/pipeline/test_discover.py::TestDiscoverStage::test_source_type_distribution PASSED [ 77%]
+tests/pipeline/test_discover.py::TestDiscoverStage::test_custom_source_requirements PASSED [ 88%]
+tests/pipeline/test_discover.py::TestDiscoverStage::test_real_world_url_extraction_or_warning PASSED [100%]
+ERROR: Coverage failure: total of 51 is less than fail-under=80
+
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.10.12-final-0 _______________
+
+Name                       Stmts   Miss  Cover   Missing
+--------------------------------------------------------
+src/cli.py                   157    157     0%   2-345
+src/core/llm.py               58     32    45%   19, 41, 66-113, 159-162, 176, 180
+src/pipeline/discover.py     410    142    65%   46-76, 114, 184-191, 238, 242, 334-354, 382-384, 391-392, 437-440, 451-453, 459, 465-467, 505, 509, 513, 537, 573-586, 642-656, 671, 683, 685, 689, 691, 737-739, 747-754, 790, 794-803, 807, 876-916, 942-967
+src/utils/exceptions.py       34      0   100%
+src/utils/scraper.py         166     76    54%   31-39, 42-46, 75, 77, 79, 81, 83, 97-99, 185, 199-233, 236-246, 249-255
+--------------------------------------------------------
+TOTAL                        825    407    51%
+Coverage HTML written to dir htmlcov
+FAIL Required test coverage of 80% not reached. Total coverage: 50.67%
+======================== 9 passed in 418.63s (0:06:58) =========================

@@ -1,20 +1,41 @@
 """Vector Store implementation using Chroma."""
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Union
 import chromadb
 from chromadb.config import Settings
+
+from .embeddings import BaseEmbeddingModel, EmbeddingModelFactory
 
 class VectorStore:
     """Vector store for managing embeddings using ChromaDB."""
 
-    def __init__(self, root_dir: Path):
+    def __init__(
+        self,
+        root_dir: Path,
+        embedding_model: Optional[Union[str, BaseEmbeddingModel]] = None,
+        model_kwargs: Optional[Dict[str, Any]] = None
+    ):
         """Initialize the vector store.
         
         Args:
             root_dir: Directory to store vector database files
+            embedding_model: Embedding model instance or model type name
+            model_kwargs: Additional arguments for model initialization
         """
         self.root_dir = root_dir
         self.root_dir.mkdir(parents=True, exist_ok=True)
+        
+        # Initialize embedding model
+        if embedding_model is None:
+            # Default to sentence-transformer
+            self.embedding_model = EmbeddingModelFactory.get_model("sentence-transformer")
+        elif isinstance(embedding_model, str):
+            self.embedding_model = EmbeddingModelFactory.get_model(
+                embedding_model,
+                **(model_kwargs or {})
+            )
+        else:
+            self.embedding_model = embedding_model
         
         # Initialize ChromaDB client
         self.client = chromadb.PersistentClient(
@@ -27,22 +48,28 @@ class VectorStore:
         # Create or get the default collection
         self.collection = self.client.get_or_create_collection(
             name="blossom_embeddings",
-            metadata={"hnsw:space": "cosine"}  # Use cosine similarity
+            metadata={
+                "hnsw:space": "cosine",  # Use cosine similarity
+                "model_type": self.embedding_model.__class__.__name__
+            }
         )
 
     def add_embedding(
         self,
         text: str,
-        embedding: List[float],
-        metadata: Dict[str, Any]
+        metadata: Dict[str, Any],
+        embedding: Optional[List[float]] = None
     ) -> None:
         """Add a new embedding to the vector store.
         
         Args:
             text: The text content associated with the embedding
-            embedding: The embedding vector
             metadata: Additional metadata for the embedding
+            embedding: Optional pre-computed embedding vector
         """
+        if embedding is None:
+            embedding = self.embedding_model.embed_text(text)
+            
         self.collection.add(
             documents=[text],
             embeddings=[embedding],
@@ -52,20 +79,25 @@ class VectorStore:
 
     def search(
         self,
-        query_embedding: List[float],
+        query: Union[str, List[float]],
         limit: int = 5,
         min_similarity: float = 0.7
     ) -> List[Dict[str, Any]]:
         """Search for similar embeddings.
         
         Args:
-            query_embedding: The query embedding vector
+            query: Query text or pre-computed embedding vector
             limit: Maximum number of results to return
             min_similarity: Minimum similarity threshold
             
         Returns:
             List of matching documents with their metadata
         """
+        if isinstance(query, str):
+            query_embedding = self.embedding_model.embed_text(query)
+        else:
+            query_embedding = query
+            
         results = self.collection.query(
             query_embeddings=[query_embedding],
             n_results=limit,
@@ -102,17 +134,20 @@ class VectorStore:
         self,
         source: str,
         text: str,
-        embedding: List[float],
-        metadata: Dict[str, Any]
+        metadata: Dict[str, Any],
+        embedding: Optional[List[float]] = None
     ) -> None:
         """Update an existing embedding.
         
         Args:
             source: Source identifier of the embedding to update
             text: New text content
-            embedding: New embedding vector
             metadata: New metadata
+            embedding: Optional pre-computed embedding vector
         """
+        if embedding is None:
+            embedding = self.embedding_model.embed_text(text)
+            
         # ChromaDB upsert will create or update
         self.collection.upsert(
             ids=[source],

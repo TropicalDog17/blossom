@@ -195,24 +195,40 @@
 
 1. **API Keys**
 
-   ```yaml
-   # config/api_keys.yaml
-   jstor:
-     api_key: ${JSTOR_API_KEY}
-   google_books:
-     api_key: ${GOOGLE_BOOKS_API_KEY}
-   ```
+```yaml
+# config/api_keys.yaml
+jstor:
+  api_key: ${JSTOR_API_KEY}
+google_books:
+  api_key: ${GOOGLE_BOOKS_API_KEY}
+```
 
 2. **Pipeline Settings**
-   ```yaml
-   # config/pipeline.yaml
-   stages:
-     discover:
-       min_sources: 3
-       timeout: 30
-     validate:
-       similarity_threshold: 0.8
-   ```
+
+```yaml
+# config/pipeline.yaml
+stages:
+  discover:
+    min_sources: 3
+    timeout: 30
+    trusted_domains:
+      - "wikipedia.org"
+      - "britannica.com"
+      - "arxiv.org"
+      - "nature.com"
+    relevant_keywords:
+      - "introduction"
+      - "review"
+      - "analysis"
+      - "case study"
+      - "overview"
+  validate:
+    similarity_threshold: 0.8
+```
+
+**trusted_domains**: List of domains considered authoritative for the current research topic. Used to generate site-specific search queries and filter results.
+
+**relevant_keywords**: List of keywords relevant to the research topic. Used to generate keyword-specific search queries and filter results for relevance.
 
 ## Development Workflow
 

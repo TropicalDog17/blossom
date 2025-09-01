@@ -1,4 +1,4 @@
-"""Define stage of the research pipeline."""
+"""Defining stage of the research pipeline."""
 from typing import Dict, Any, List, Optional
 import json
 from src.utils.exceptions import APIError
@@ -7,14 +7,16 @@ from src.core.llm import create_llm_client
 class DefineStage:
     """Define stage for structuring research queries."""
 
-    QUERY_TEMPLATE = """Analyze the following research query and break it down into a structured format.
-Focus on creating 1-2 specific, answerable sub-questions and clear success criteria.
+    def _get_query_template(self, num_questions: str) -> str:
+        """Get the query template with configurable number of sub-questions."""
+        return f"""Analyze the following research query and break it down into a structured format.
+Focus on creating {num_questions} specific, answerable sub-questions and clear success criteria.
 Keep the sub-questions very focused and specific.
 
-Query: {query}
+Query: {{query}}
 
 You must respond with a valid JSON object in the following format:
-{{
+{{{{
     "research_question": "Main research question",
     "sub_questions": [
         "Specific sub-question 1",
@@ -22,12 +24,12 @@ You must respond with a valid JSON object in the following format:
     ],
     "deliverable_type": "Type of deliverable (e.g., comprehensive_report, summary, analysis)",
     "success_criteria": "Clear criteria for successful research"
-}}
+}}}}
 
 Remember:
 1. Use proper JSON formatting with double quotes
 2. Ensure all fields are present
-3. Make sub-questions specific and answerable (1-2 questions only)
+3. Make sub-questions specific and answerable ({num_questions} questions)
 4. Include clear success criteria
 5. Keep sub-questions focused and avoid splitting into too many aspects"""
 
@@ -61,6 +63,17 @@ Remember to use proper JSON formatting with double quotes."""
         self.model_name = model_config.get("name", self.llm_config.get("default_model"))
         self.temperature = model_config.get("temperature", 0.3)
         self.max_tokens = model_config.get("max_tokens", 500)
+        
+        # Get sub-question configuration
+        self.min_sub_questions = self.stage_config.get("min_sub_questions", 1)
+        self.max_sub_questions = self.stage_config.get("max_sub_questions", 2)
+
+    def _get_sub_questions_range_text(self) -> str:
+        """Get the text describing the number of sub-questions to create."""
+        if self.min_sub_questions == self.max_sub_questions:
+            return str(self.min_sub_questions)
+        else:
+            return f"{self.min_sub_questions}-{self.max_sub_questions}"
 
     def _parse_json_response(self, response: Dict[str, Any]) -> Dict[str, Any]:
         """Parse JSON response from LLM.
@@ -92,8 +105,12 @@ Remember to use proper JSON formatting with double quotes."""
         Returns:
             Structured query with sub-questions and criteria
         """
+        # Get the number of questions text for the prompt
+        num_questions_text = self._get_sub_questions_range_text()
+        
         # Generate structured query using LLM
-        prompt = self.QUERY_TEMPLATE.format(query=query)
+        query_template = self._get_query_template(num_questions_text)
+        prompt = query_template.format(query=query)
         
         messages = [
             {
@@ -156,17 +173,14 @@ Remember to use proper JSON formatting with double quotes."""
         if not isinstance(query["success_criteria"], str):
             raise TypeError("success_criteria must be a string")
             
-        # Check sub-questions constraints
-        min_questions = self.stage_config.get("min_sub_questions", 3)
-        max_questions = self.stage_config.get("max_sub_questions", 7)
-        
-        if len(query["sub_questions"]) < min_questions:
+        # Check sub-questions constraints using configured values
+        if len(query["sub_questions"]) < self.min_sub_questions:
             raise ValueError(
-                f"At least {min_questions} sub-questions required"
+                f"At least {self.min_sub_questions} sub-questions required"
             )
-        if len(query["sub_questions"]) > max_questions:
+        if len(query["sub_questions"]) > self.max_sub_questions:
             raise ValueError(
-                f"Maximum {max_questions} sub-questions allowed"
+                f"Maximum {self.max_sub_questions} sub-questions allowed"
             )
             
         return True
@@ -235,10 +249,10 @@ Remember to use proper JSON formatting with double quotes."""
             expanded = self.process(query)
             
             # Ensure comprehensive coverage
-            if len(expanded["sub_questions"]) < self.stage_config.get("min_sub_questions", 3):
+            if len(expanded["sub_questions"]) < self.min_sub_questions:
                 expanded = self.refine(
                     expanded,
-                    "Add more detailed sub-questions covering different aspects"
+                    f"Add more detailed sub-questions to reach at least {self.min_sub_questions} sub-questions covering different aspects"
                 )
                 
             return expanded

@@ -12,8 +12,12 @@ from dotenv import load_dotenv
 
 from src.core.kb import KnowledgeBase
 from src.core.vector_store import VectorStore
-from src.pipeline.define import DefineStage
+from src.pipeline.defining import DefineStage
 from src.pipeline.discover import DiscoverStage
+from src.pipeline.distill import DistillStage
+from src.pipeline.validate import ValidateStage
+from src.pipeline.synthesize import SynthesizeStage
+from src.pipeline.store import StoreStage
 
 # Initialize Typer app
 app = typer.Typer(
@@ -120,7 +124,8 @@ def research(
         # Discover stage
         discover_stage = DiscoverStage({
             "llm": config["llm"],
-            "pipeline": config["pipeline"]
+            "pipeline": config["pipeline"],
+            "apis": config.get("apis", {})
         })
         
         sources_result = run_with_progress(
@@ -169,11 +174,81 @@ def research(
                     f"Need [bold red]{gap['needed_sources']}[/bold red] more sources"
                 )
         
+        # Distill stage
+        distill_stage = DistillStage({
+            "llm": config["llm"],
+            "pipeline": config["pipeline"]
+        })
+        
+        claims = run_with_progress(
+            "Extracting claims from sources...",
+            distill_stage.process,
+            sources_result["sources"]
+        )
+        
+        # Show claims
+        console.print("\n[bold blue]Extracted Claims:[/bold blue]")
+        for i, claim in enumerate(claims, 1):
+            console.print(f"\nClaim {i}:")
+            console.print(f"Content: {claim.content}")
+            console.print(f"Evidence: {claim.evidence}")
+            console.print(f"Source: {claim.source.url}")
+        
+        # Validate stage
+        validate_stage = ValidateStage({
+            "llm": config["llm"],
+            "pipeline": config["pipeline"]
+        })
+        
+        validated_claims = run_with_progress(
+            "Validating claims...",
+            validate_stage.process,
+            claims
+        )
+        
+        # Show validation results
+        validation_stats = validate_stage.analyze_results(validated_claims)
+        console.print("\n[bold blue]Validation Results:[/bold blue]")
+        console.print(f"Total Claims: {validation_stats['total_claims']}")
+        console.print(f"Supported Claims: [green]{validation_stats['supported_claims']}[/green]")
+        console.print(f"Unsupported Claims: [yellow]{validation_stats['unsupported_claims']}[/yellow]")
+        console.print(f"Needs Review: [red]{validation_stats['needs_review']}[/red]")
+        console.print(f"Average Confidence: {validation_stats['average_confidence']:.2f}")
+        
+        # Synthesize stage
+        synthesize_stage = SynthesizeStage({
+            "llm": config["llm"],
+            "pipeline": config["pipeline"]
+        })
+        
+        document = run_with_progress(
+            "Synthesizing knowledge document...",
+            synthesize_stage.process,
+            validated_claims,
+            structured_query
+        )
+        
+        # Store stage
+        store_stage = StoreStage({
+            "core": config["core"]
+        })
+        
+        doc_id = run_with_progress(
+            "Storing knowledge document...",
+            store_stage.process,
+            document
+        )
+        
+        console.print(f"\n[bold green]Successfully created knowledge document:[/bold green] {doc_id}")
+        
         # Save results if output file specified
         if output_file:
             results = {
                 "query": structured_query,
-                "sources": sources_result
+                "sources": sources_result,
+                "claims": [claim.dict() for claim in validated_claims],
+                "document": document.dict(),
+                "doc_id": doc_id
             }
             output_file.parent.mkdir(parents=True, exist_ok=True)
             with open(output_file, "w") as f:

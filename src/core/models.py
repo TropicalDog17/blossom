@@ -32,6 +32,12 @@ class SourceType(str, Enum):
     ANALYSIS = "analysis"          # Technical analysis and reviews
     RESEARCH = "research"          # Academic/industry research
     MARKET_DATA = "market_data"    # Market and economic data
+    # Additional common web source types used by discovery pipeline
+    ARTICLE = "article"
+    BLOG = "blog"
+    REFERENCE = "reference"
+    JOURNAL = "journal"
+    ACADEMIC = "academic"
 
 
 class ValidationStatus(str, Enum):

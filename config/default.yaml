@@ -58,15 +58,32 @@ pipeline:
     max_sub_questions: 2 # Reduced for faster processing
 
   discover:
-    min_sources_per_question: 1 # Minimum for coverage
+    min_sources_per_question: 3 # [MVP DEMO 2024-06-09 16:00 UTC] Increased for better coverage in demo
     required_source_types: ["blog", "article"] # Focus on quick-to-fetch sources
     min_relevance_score: 0.4 # Further relaxed for faster filtering
+    trusted_domains:
+      - "wikipedia.org"
+      - "britannica.com"
+      - "arxiv.org"
+      - "nature.com"
+      - "sciencedirect.com"
+      - "researchgate.net"
+      - "springer.com"
+      - "acm.org"
+      - "ieee.org"
+    relevant_keywords:
+      - "introduction"
+      - "review"
+      - "analysis"
+      - "case study"
+      - "overview"
 
   distill:
     min_claims_per_source: 2
+    min_confidence: 0.3 # [MVP DEMO 2024-06-09 16:01 UTC] Lowered for more permissive claim extraction
 
   validate:
-    similarity_threshold: 0.8
+    similarity_threshold: 0.5 # [MVP DEMO 2024-06-09 16:01 UTC] Lowered for more permissive validation
 
   synthesize:
     format: "markdown"
